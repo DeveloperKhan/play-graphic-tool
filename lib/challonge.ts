@@ -11,6 +11,14 @@
  *   participants by their top-level `id`.
  *
  * Only top-cut players receive a `final_rank`, and ties are real (1,2,3,4,5,5,7,7).
+ *
+ * Finalizing a group stage reseeds the whole field, and from then on `seed` is
+ * Challonge's own standing rather than registration order: the players going
+ * through take seeds 1..n in group-finish order - at a 240-player event, the
+ * eight group winners first, then the eight who came through their group's
+ * losers bracket - and everyone else follows by how far they got. That is the
+ * order the tournament page's standings panel lists, and the order the final
+ * stage is drawn from, so it is what a day 2 graphic wants.
  */
 
 // ============================================================================
@@ -40,20 +48,35 @@ export interface ChallongeMatch {
 
 export interface ChallongeTournament {
   name: string;
+  /** "pending" | "group_stages_underway" | "group_stages_finalized" | "underway" | "awaiting_review" | "complete" */
   state: string;
   started_at: string | null;
   completed_at: string | null;
+  group_stages_enabled: boolean;
 }
+
+/** The part of a tournament's own record the ordering depends on */
+export type StandingsTournament = Pick<
+  ChallongeTournament,
+  "state" | "group_stages_enabled"
+>;
 
 /**
  * How a standings entry's position was determined.
  *
  * "final_rank" - Challonge's own placement. "pairing" - a match still to be
  * decided, so the entry sits next to its opponent. "bracket" - knocked out of a
- * bracket Challonge hasn't ranked yet, placed by how deep they got. "swiss" -
- * nothing but a group-stage record to go on, which is approximate.
+ * bracket Challonge hasn't ranked yet, placed by how deep they got.
+ * "group_stage" - placed by where the group stage left them, which is
+ * Challonge's own order once it has reseeded the field. "swiss" - nothing but a
+ * group-stage record to go on, which is approximate.
  */
-export type StandingSource = "final_rank" | "swiss" | "pairing" | "bracket";
+export type StandingSource =
+  | "final_rank"
+  | "swiss"
+  | "pairing"
+  | "bracket"
+  | "group_stage";
 
 export interface StandingEntry {
   name: string;
@@ -67,7 +90,12 @@ export interface StandingEntry {
   gameLosses: number;
 }
 
-export type StandingsMode = "final" | "pairings";
+/**
+ * "final" - Challonge has placed the field. "group_stage" - the group stage is
+ * over and the final stage is not drawn yet, so the order is the standing the
+ * group stage left. "pairings" - a bracket is being played right now.
+ */
+export type StandingsMode = "final" | "group_stage" | "pairings";
 
 export interface StandingsResult {
   mode: StandingsMode;
@@ -79,6 +107,13 @@ export interface StandingsResult {
   rankedCount: number;
   /** True when every participant carries a final_rank */
   fullFieldRanked: boolean;
+  /**
+   * How many players the group stage sends to the final stage, read off the
+   * group deciders it leaves unplayed, or 0 when that can't be read - a group
+   * stage still being played included. This is the top cut of a day 2 graphic
+   * before any of day 2 has been played.
+   */
+  advancing: number;
   entries: StandingEntry[];
 }
 
@@ -367,12 +402,15 @@ function finalStageDepths(finalStage: ChallongeMatch[]): Map<number, number> {
  * 3. In a final stage, everyone already knocked out of it, deepest exit first.
  *    A bracket part way through has only a match or two live, so without this
  *    most of the field would have nothing to order it but a day 1 record.
- * 4. Everyone else, ordered by record, so a larger graphic size still fills.
+ * 4. Everyone else, so a larger graphic size still fills: by where the group
+ *    stage left them once Challonge has reseeded the field, and by record - an
+ *    approximation - when it hasn't.
  */
 function buildPairingEntries(
   matches: ChallongeMatch[],
   records: PlayerRecord[],
-  byId: Map<number, PlayerRecord>
+  byId: Map<number, PlayerRecord>,
+  reseeded: boolean
 ): StandingEntry[] {
   // A real final stage takes priority: it is the day 2 bracket
   const finalStage = matches.filter((m) => m.group_id === null);
@@ -441,7 +479,7 @@ function buildPairingEntries(
 
     const placed = [...byRecord.entries()].sort(
       ([recordA, depthA], [recordB, depthB]) =>
-        depthB - depthA || compareByRecord(recordA, recordB)
+        depthB - depthA || compareStanding(recordA, recordB, reseeded)
     );
 
     for (const [record] of placed) {
@@ -452,29 +490,91 @@ function buildPairingEntries(
   }
 
   // Fill the tail so a larger graphic size is still selectable
-  for (const record of sortByRecord(records)) {
+  for (const record of sortByStanding(records, reseeded)) {
     if (seen.has(record.participant.id)) continue;
     seen.add(record.participant.id);
-    entries.push(toEntry(record, "swiss"));
+    entries.push(toEntry(record, reseeded ? "group_stage" : "swiss"));
   }
 
   return entries;
 }
 
 /**
+ * Whether `participant.seed` carries Challonge's own standing rather than the
+ * order players registered in.
+ *
+ * The reseed happens when the group stage is finalized, so every state from
+ * there on can be trusted: the final stage being drawn or played doesn't undo
+ * it. Before it - a group stage still being played, or a single-stage bracket
+ * that never has one - the seed is registration order and says nothing about
+ * how anyone has done.
+ */
+function isReseeded(tournament?: StandingsTournament): boolean {
+  if (!tournament?.group_stages_enabled) return false;
+  return (
+    tournament.state !== "pending" && tournament.state !== "group_stages_underway"
+  );
+}
+
+/**
+ * How many players the group stage sends through, read off the deciders it
+ * leaves unplayed.
+ *
+ * Groups are run as double elimination but only their top two advance, so each
+ * group's grand final is never played and its two players are the pair going
+ * through. The result is checked against the reseed - the players it finds must
+ * hold seeds 1..n, and there must be fewer of them than the field - so a group
+ * stage run some other way, or one played out to a single winner per group,
+ * answers 0 rather than something wrong.
+ */
+function countAdvancing(
+  matches: ChallongeMatch[],
+  byId: Map<number, PlayerRecord>,
+  fieldSize: number
+): number {
+  const alive = new Set<PlayerRecord>();
+
+  for (const match of matches) {
+    if (match.group_id === null || match.state === "complete") continue;
+    for (const playerId of [match.player1_id, match.player2_id]) {
+      if (playerId === null) continue;
+      const record = byId.get(playerId);
+      if (record) alive.add(record);
+    }
+  }
+
+  if (alive.size === 0 || alive.size >= fieldSize) return 0;
+
+  const seeds = [...alive]
+    .map((record) => record.participant.seed)
+    .sort((a, b) => a - b);
+
+  return seeds.every((seed, index) => seed === index + 1) ? seeds.length : 0;
+}
+
+/**
  * Compute an ordered standings list from Challonge participants and matches.
  *
- * "final" mode: top-cut players ordered by (final_rank, seed), then everyone
- * else by swiss record. Challonge does not expose its official swiss
- * tiebreakers, so entries with source "swiss" are ordered by match record and
- * game differential only and should be treated as approximate.
+ * "final" mode: top-cut players ordered by final_rank, then everyone else by
+ * where the group stage left them. Challonge does not expose its official
+ * swiss tiebreakers, so entries with source "swiss" - a field it has not
+ * reseeded - are ordered by match record and game differential only and should
+ * be treated as approximate.
  *
- * "pairings" mode: nobody has a final_rank yet, so the day 2 bracket is
- * ordered by first-round matchup.
+ * "group_stage" mode: the group stage is over and the final stage is not drawn
+ * yet, so nothing is live and the order is Challonge's own reseed. The players
+ * it advances come first, which is what a day 2 top cut graphic is.
+ *
+ * "pairings" mode: a bracket is being played, so it is ordered by matchup -
+ * consecutive entries are the two sides of one match.
+ *
+ * `tournament` is optional only so the parsing can be exercised on its own;
+ * without it the reseed can't be recognized and the order falls back to records.
  */
 export function computeStandings(
   participants: ChallongeParticipant[],
-  matches: ChallongeMatch[]
+  matches: ChallongeMatch[],
+  tournament?: StandingsTournament
 ): StandingsResult {
   const byId = buildRecordsById(participants);
   accumulateGroupRecords(matches, byId);
@@ -484,14 +584,40 @@ export function computeStandings(
     .map((p) => byId.get(p.id))
     .filter((r): r is PlayerRecord => r !== undefined);
 
+  // Only a reseeded field can be read for a cut: before that, the group
+  // brackets have most of their matches still to play.
+  const reseeded = isReseeded(tournament);
+  const advancing = reseeded ? countAdvancing(matches, byId, records.length) : 0;
   const topCut = records.filter((r) => r.participant.final_rank !== null);
 
   if (topCut.length === 0) {
+    // Between the two days: the group stage is finalized and the final stage
+    // has no bracket yet, so the deciders left pending in the groups will never
+    // be played and pairing their players up would invent matchups. Challonge's
+    // reseed is the whole answer here - it leads with the players going through,
+    // group winners before the players who came up through a losers bracket,
+    // which is the order its standings panel shows and the order the top cut
+    // graphic needs.
+    const finalStageDrawn = matches.some(
+      (m) => m.group_id === null && (m.player1_id !== null || m.player2_id !== null)
+    );
+
+    if (reseeded && !finalStageDrawn) {
+      return {
+        mode: "group_stage",
+        rankedCount: 0,
+        fullFieldRanked: false,
+        advancing,
+        entries: sortByStanding(records, true).map((r) => toEntry(r, "group_stage")),
+      };
+    }
+
     return {
       mode: "pairings",
       rankedCount: 0,
       fullFieldRanked: false,
-      entries: buildPairingEntries(matches, records, byId),
+      advancing,
+      entries: buildPairingEntries(matches, records, byId, reseeded),
     };
   }
 
@@ -499,25 +625,28 @@ export function computeStandings(
   const rest = records.filter((r) => !topCutIds.has(r.participant.id));
 
   // Challonge hands out tied ranks freely (1,2,3,4,5,5,7,7,9,9,9,9,...).
-  // Within a tie, order by bracket record - registration seed says nothing
-  // about how a player actually did.
+  // Within a tie, order by the standing behind the rank: the group-stage seed
+  // where the field has been reseeded, and the bracket record otherwise.
   const rankedEntries = topCut
     .slice()
     .sort((a, b) => {
       const rankDiff =
         (a.participant.final_rank ?? 0) - (b.participant.final_rank ?? 0);
       if (rankDiff !== 0) return rankDiff;
-      return compareByRecord(a, b);
+      return compareStanding(a, b, reseeded);
     })
     .map((r) => toEntry(r, "final_rank"));
 
-  const swissEntries = sortByRecord(rest).map((r) => toEntry(r, "swiss"));
+  const restEntries = sortByStanding(rest, reseeded).map((r) =>
+    toEntry(r, reseeded ? "group_stage" : "swiss")
+  );
 
   return {
     mode: "final",
     rankedCount: topCut.length,
     fullFieldRanked: topCut.length === records.length,
-    entries: [...rankedEntries, ...swissEntries],
+    advancing,
+    entries: [...rankedEntries, ...restEntries],
   };
 }
 
@@ -530,6 +659,25 @@ function compareByRecord(a: PlayerRecord, b: PlayerRecord): number {
   return a.participant.seed - b.participant.seed;
 }
 
-function sortByRecord(records: PlayerRecord[]): PlayerRecord[] {
-  return records.slice().sort(compareByRecord);
+/**
+ * Order two players by the best standing available for them.
+ *
+ * A reseeded seed is Challonge's own standing, worked out with the tiebreakers
+ * it doesn't publish, so it decides outright. Without one there is only the
+ * record to re-derive, which is approximate.
+ */
+function compareStanding(
+  a: PlayerRecord,
+  b: PlayerRecord,
+  reseeded: boolean
+): number {
+  if (reseeded) return a.participant.seed - b.participant.seed;
+  return compareByRecord(a, b);
+}
+
+function sortByStanding(
+  records: PlayerRecord[],
+  reseeded: boolean
+): PlayerRecord[] {
+  return records.slice().sort((a, b) => compareStanding(a, b, reseeded));
 }

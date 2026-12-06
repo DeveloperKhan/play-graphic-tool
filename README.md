@@ -46,13 +46,24 @@ links:
 - the matching RK9 roster URL (e.g. `https://rk9.gg/roster/BR003-6CxLSFjQiTHuAh`)
 
 Challonge supplies the ordering, RK9 supplies flags and team lists. A finished
-event is ordered by final placement. An event still in progress is ordered from
-its live bracket: the matches still to be decided come first, each pair line in
-the graphic spanning one real pairing, and behind them everyone the bracket has
-already knocked out, deepest exit first — so a day 2 bracket fills the graphic
-whether it has just been drawn, is part way through, or is down to its last
-match. Only players the bracket hasn't reached fall back to a day 1 record,
-which is approximate. The
+event is ordered by final placement.
+
+Between the two days — the group stage finalized, the day 2 bracket not drawn
+yet — the order is the standing the group stage left, which is the one
+Challonge's own standings panel lists: the players going through first, every
+group winner before the players who came up through a group's losers bracket,
+then the rest by how far they got. The graphic size defaults to that cut (16 at
+a 240-player event), so **Top 16** is the day 2 field in the order day 2 will
+be seeded from. The group deciders Challonge leaves pending are not read as
+pairings — those matches are never played, and pairing their players would put
+a matchup on a pair line that will not happen.
+
+Once the day 2 bracket is drawn, the event is ordered from it: the matches still
+to be decided come first, each pair line in the graphic spanning one real
+pairing, and behind them everyone the bracket has already knocked out, deepest
+exit first — so a day 2 bracket fills the graphic whether it has just been
+drawn, is part way through, or is down to its last match. Only a field Challonge
+has not reseeded falls back to a day 1 record, which is approximate. The
 review step shows every player before anything is written to the form, and
 flags players it could not match, players ordered approximately, and players
 whose team list the organizer has not published.
@@ -68,8 +79,9 @@ bracket, leaving names, flags and teams exactly as they are — the use for it i
 a form whose teams are already entered and only in the wrong order.
 
 It reads the same ordering Auto-Generate does, and the summary breaks down what
-fixed each position — final placings, live matchups, bracket exits, or a day 1
-record — so a partly played bracket can be trusted as far as it deserves.
+fixed each position — final placings, live matchups, bracket exits, a group
+stage finish, or a day 1 record — so a partly played bracket can be trusted as
+far as it deserves.
 Players are tied to bracket entries by name,
 allowing for the RK9 renames and for the look-alike characters OCR confuses, so
 a form filled from screenshots still matches; near matches are listed for

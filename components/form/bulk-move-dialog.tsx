@@ -38,6 +38,13 @@ interface BracketSummary {
   plan: ReorderPlan;
 }
 
+/** What fixed this order, so a day 2 cut isn't mistaken for a finished event */
+const MODE_LABELS: Record<StandingsMode, string> = {
+  final: "Final standings",
+  group_stage: "Group stage standings",
+  pairings: "Live bracket",
+};
+
 /** Names from a list, trimmed to a readable length */
 function nameList(names: string[], limit = 4): string {
   if (names.length <= limit) return names.join(", ");
@@ -218,6 +225,7 @@ export function BulkMoveDialog({
       [countBySource("final_rank"), "by final placing"],
       [countBySource("pairing"), "in a live matchup, side by side"],
       [countBySource("bracket"), "by how far they got in the bracket"],
+      [countBySource("group_stage"), "by where the group stage left them"],
       [approximateCount, "by day 1 record"],
     ] as const
   )
@@ -293,7 +301,7 @@ export function BulkMoveDialog({
             <div className="space-y-1 text-xs">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="rounded bg-blue-500/10 px-1.5 py-0.5 text-blue-700 dark:text-blue-400">
-                  {summary.mode === "final" ? "Final standings" : "Live bracket"}
+                  {MODE_LABELS[summary.mode]}
                 </span>
                 {summary.eventName && (
                   <span className="text-muted-foreground">{summary.eventName}</span>

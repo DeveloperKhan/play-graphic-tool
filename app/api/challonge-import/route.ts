@@ -131,7 +131,9 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const standings = computeStandings(participants, matches);
+    // The tournament's own state says whether Challonge has reseeded the field
+    // off the group stage, which is the best ordering it gives for day 2.
+    const standings = computeStandings(participants, matches, tournament);
 
     if (standings.entries.length === 0) {
       return NextResponse.json(
@@ -148,6 +150,7 @@ export async function POST(request: NextRequest) {
       mode: standings.mode,
       rankedCount: standings.rankedCount,
       fullFieldRanked: standings.fullFieldRanked,
+      advancing: standings.advancing,
       entries: standings.entries,
       tournament: {
         name: tournament.name,
