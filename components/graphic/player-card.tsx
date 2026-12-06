@@ -40,7 +40,9 @@ function FlagDisplay({ flags }: FlagDisplayProps) {
   }
 
   // Two flags - render within same 60x60 bounding box
-  // Flag 1 in top-left, Flag 2 in bottom-right (in front)
+  // Flag 1 in top-left (in front), Flag 2 in bottom-right (behind)
+  // Flag 2 is rendered first so Flag 1 paints on top (html2canvas-pro follows
+  // paint order, so DOM order carries the stacking, not just z-index)
   return (
     <div
       style={{
@@ -49,18 +51,18 @@ function FlagDisplay({ flags }: FlagDisplayProps) {
         height: FLAG_SIZE,
       }}
     >
-      {/* Flag 1 - top left, behind */}
-      <div style={{ position: "absolute", top: 0, left: 0 }}>
+      {/* Flag 2 - bottom right, behind */}
+      <div style={{ position: "absolute", bottom: 0, right: 0, zIndex: 1 }}>
         <CircleFlag
-          countryCode={flags[0].toLowerCase()}
+          countryCode={flags[1].toLowerCase()}
           width={SMALL_FLAG_SIZE}
           height={SMALL_FLAG_SIZE}
         />
       </div>
-      {/* Flag 2 - bottom right, in front */}
-      <div style={{ position: "absolute", bottom: 0, right: 0 }}>
+      {/* Flag 1 - top left, in front */}
+      <div style={{ position: "absolute", top: 0, left: 0, zIndex: 2 }}>
         <CircleFlag
-          countryCode={flags[1].toLowerCase()}
+          countryCode={flags[0].toLowerCase()}
           width={SMALL_FLAG_SIZE}
           height={SMALL_FLAG_SIZE}
         />
